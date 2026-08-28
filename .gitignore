@@ -1,0 +1,10 @@
+# Logs and generated reports (keep directories with .gitkeep)
+logs/*
+!logs/.gitkeep
+results/*
+!results/.gitkeep
+
+# Environment and OS files
+.DS_Store
+*.local
+

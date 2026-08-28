@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gami5 — Load Test &amp; Distribution Simulator</title>
+  <meta name="description" content="Multi-environment load test dashboard for Gami5 gamification platform. Simulates realistic player flows, measures API latency, and audits distribution engine correctness." />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ════ HEADER ════ -->
+  <header id="header">
+    <div class="header-brand">
+      <div class="brand-logo">GAMI5</div>
+      <div class="brand-sep"></div>
+      <div class="brand-title">
+        Load Test & Distribution Simulator
+        <span class="env-badge local" id="env-tag">LOCAL</span>
+      </div>
+    </div>
+    <div class="header-stats">
+      <div class="h-stat">Campaign: <span class="h-val" id="lbl-active-campaign">—</span></div>
+      <div class="h-stat">Pool: <span class="h-val" id="lbl-pool-status">—</span></div>
+      <div class="h-stat">Cookie: <span class="h-val warn" id="lbl-cookie-status">Missing</span></div>
+    </div>
+    <div class="header-right">
+      <div id="timer-display">00:00:00</div>
+      <div id="status-badge">IDLE</div>
+    </div>
+  </header>
+
+  <!-- ════ TABS ════ -->
+  <nav id="tabs-bar">
+    <button class="tab-btn active" data-tab="tab-simulator">
+      ⚡ Live Simulator
+      <span class="tab-badge" id="badge-sim">IDLE</span>
+    </button>
+    <button class="tab-btn" data-tab="tab-campaign">
+      📋 Campaign Inspector
+    </button>
+    <button class="tab-btn" data-tab="tab-analytics">
+      🔍 Distribution Drift
+      <span class="tab-badge" id="badge-drift">—</span>
+    </button>
+    <button class="tab-btn" data-tab="tab-players">
+      👥 Players
+      <span class="tab-badge" id="badge-player-count">0</span>
+    </button>
+  </nav>
+
+  <div id="body">
+
+    <!-- ════ LEFT SIDEBAR ════ -->
+    <aside id="config-panel">
+
+      <div id="config-scroll">
+
+      <!-- Server & Target -->
+      <div class="cfg-section" id="sec-server">
+        <div class="cfg-section-header" onclick="toggleSection('sec-server')">
+          <div class="cfg-section-title">🌐 Server & Target</div>
+          <span class="cfg-chevron">▼</span>
+        </div>
+        <div class="cfg-section-body">
+          <div class="cfg-row">
+            <label class="cfg-label">BFF Base URL</label>
+            <select id="cfg-url" class="cfg-input">
+              <option value="">Local Proxy (default)</option>
+              <option value="http://localhost:3000">Local (http://localhost:3000)</option>
+              <option value="https://dev.gami5.ai/gami5">Dev (https://dev.gami5.ai/gami5)</option>
+              <option value="https://staging.gami5.ai">Staging (https://staging.gami5.ai)</option>
+            </select>
+            <div class="cfg-hint">Select the target environment.</div>
+          </div>
+          <div class="cfg-row">
+            <label class="cfg-label">Campaign ID</label>
+            <input id="cfg-campaign" class="cfg-input" type="text" placeholder="Paste UUID or use Detect →" />
+          </div>
+          <div class="cfg-row">
+            <label class="cfg-label">Merchant Auth Cookie</label>
+            <input id="cfg-cookie" class="cfg-input" type="password" placeholder="better-auth.session_token=..." />
+            <div class="cfg-hint">Required for campaign detection & analytics audit</div>
+          </div>
+          <div class="cfg-row" style="display:flex; gap:6px;">
+            <button class="btn btn-ghost btn-sm" onclick="detectCampaigns()" style="flex:1">🔍 Detect</button>
+            <button class="btn btn-ghost btn-sm" onclick="fetchCampaignPreview()" style="flex:1">📋 Preview</button>
+          </div>
+          <div id="campaign-list" style="display:none; margin-top:6px;">
+            <select id="cfg-campaign-select" class="cfg-input" onchange="selectCampaign(this.value)">
+              <option value="">— Select Campaign —</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Test Parameters -->
+      <div class="cfg-section" id="sec-params">
+        <div class="cfg-section-header" onclick="toggleSection('sec-params')">
+          <div class="cfg-section-title">⚙️ Test Parameters</div>
+          <span class="cfg-chevron">▼</span>
+        </div>
+        <div class="cfg-section-body">
+          <div id="cfg-overview"></div>
+          <div class="cfg-row">
+            <div class="cfg-label">Simulated Players: <strong id="lbl-players">1000</strong></div>
+            <input id="cfg-players" class="cfg-input" type="number" min="1" value="1000" oninput="document.getElementById('lbl-players').textContent=this.value; updateOverview();" />
+            <div class="cfg-hint">Unique identities. Auto-fill with ⚡ Auto-Config below.</div>
+          </div>
+          <div class="cfg-row">
+            <div class="cfg-label">Target RPS: <strong id="lbl-rps">30</strong></div>
+            <input id="cfg-rps" class="cfg-input" type="range" min="1" max="100" step="1" value="30" oninput="document.getElementById('lbl-rps').textContent=this.value; updateOverview();" />
+            <div class="cfg-hint">Plays per second (smoothly distributed)</div>
+            
+            <!-- Hidden legacy fields for compatibility with existing app.js logic -->
+            <input type="hidden" id="cfg-burst" value="100" />
+            <input type="hidden" id="cfg-interval" value="1000" />
+          </div>
+          <div class="cfg-row">
+            <div class="cfg-label">Gameplay Time (ms)</div>
+            <div class="cfg-row-inline">
+              <input id="cfg-think-min" class="cfg-input" type="number" value="1000" min="0" max="30000" step="100" />
+              <span style="color:var(--text-dim)">–</span>
+              <input id="cfg-think-max" class="cfg-input" type="number" value="3000" min="0" max="30000" step="100" />
+            </div>
+            <div class="cfg-hint">Simulates the actual time it takes a real user to watch the wheel spin or play the game before getting their reward.</div>
+          </div>
+          <div class="cfg-row">
+            <div class="cfg-label">Test Duration</div>
+            <input id="cfg-duration" class="cfg-input" type="text" value="5m" placeholder="e.g. 120, 5m, 2h, 1d, ∞" oninput="updateOverview()" />
+            <div class="cfg-hint">Formats: 120 (sec), 5m, 2h, 1d, ∞ (infinite)</div>
+          </div>
+          <div class="cfg-row">
+            <div class="cfg-label">Session Model</div>
+            <div class="segmented" id="seg-session">
+              <button type="button" class="seg-btn active" data-sess="worst" onclick="stickyMode('worst')">🔥 Worst-case</button>
+              <button type="button" class="seg-btn" data-sess="sticky" onclick="stickyMode('sticky')">💬 Sticky</button>
+            </div>
+            <input id="cfg-sticky" type="checkbox" style="display:none;" />
+            <div class="cfg-hint">Worst-case = fresh session per play (max load). Sticky = reuse 1 session per player.</div>
+          </div>
+          <div class="cfg-row">
+            <button class="btn btn-accent btn-block" onclick="autoConfig()">⚡ Auto-Config from Campaign</button>
+            <div class="cfg-hint">Fetches real limits, auto-fills players so no one hits a limit block.</div>
+          </div>
+          <div class="cfg-row">
+            <div class="btn-row-split">
+              <button class="btn btn-ghost btn-sm" onclick="ensureCampaignLimits()">📡 Fetch Limits</button>
+              <span class="limits-chip" id="lbl-limits">limits: not loaded</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SLA Thresholds -->
+      <div class="cfg-section collapsed" id="sec-sla">
+        <div class="cfg-section-header" onclick="toggleSection('sec-sla')">
+          <div class="cfg-section-title">📏 SLA Thresholds (ms)</div>
+          <span class="cfg-chevron">▼</span>
+        </div>
+        <div class="cfg-section-body">
+          <div class="cfg-row">
+            <div class="cfg-label">P70 Target</div>
+            <input id="cfg-p70" class="cfg-input" type="number" value="300" />
+          </div>
+          <div class="cfg-row">
+            <div class="cfg-label">P80 Target</div>
+            <input id="cfg-p80" class="cfg-input" type="number" value="500" />
+          </div>
+          <div class="cfg-row">
+            <div class="cfg-label">P95 Target</div>
+            <input id="cfg-p95" class="cfg-input" type="number" value="1000" />
+          </div>
+        </div>
+      </div>
+
+      </div><!-- /config-scroll -->
+
+      <!-- Controls -->
+      <div id="controls">
+        <button id="btn-prepare" class="btn btn-primary" onclick="prepareTest()">⚙ Prepare Test</button>
+        <button id="btn-start"   class="btn btn-start"   onclick="startTest()" disabled>▶ Start</button>
+        <button id="btn-stop"    class="btn btn-stop"     onclick="stopTest()" disabled>■ Stop</button>
+        <button id="btn-export"  class="btn btn-export"   onclick="exportResults()" disabled>⬇ Export</button>
+        <button id="btn-reset"   class="btn btn-ghost"    onclick="resetTest()" style="grid-column: 1 / -1;">↺ Reset Dashboard</button>
+        <button class="btn btn-danger btn-sm" onclick="clearAllStorage()" style="grid-column: 1 / -1;">🗑 Clear Saved Data</button>
+      </div>
+
+    </aside>
+
+    <!-- ════ RIGHT CONTENT PANES ════ -->
+    <main id="main-content">
+
+      <!-- ─── TAB 1: LIVE SIMULATOR ──────────────────────────────────────────── -->
+      <div id="tab-simulator" class="tab-pane active">
+        <div style="font-size:11px; color:var(--text-dim); margin-bottom:12px; letter-spacing:0.02em;">Run the load test and watch live stats, charts, and per-player grid. Prepare → Start → observe → Export.</div>
+
+        <div class="stat-cards-grid">
+          <div class="stat-card">
+            <div class="card-title">Flows Initiated</div>
+            <div class="card-value" id="s-initiated">0</div>
+            <div class="card-sub">checkout calls</div>
+          </div>
+          <div class="stat-card accent">
+            <div class="card-title">Plays Started</div>
+            <div class="card-value" id="s-started">0</div>
+            <div class="card-sub">POST /play succeeded</div>
+          </div>
+          <div class="stat-card green">
+            <div class="card-title">Plays Completed</div>
+            <div class="card-value" id="s-completed">0</div>
+            <div class="card-sub" id="s-win-rate">— win rate</div>
+          </div>
+          <div class="stat-card" style="--card-color: var(--green-text);">
+            <div class="card-title">Wins 🎁</div>
+            <div class="card-value green" id="s-wins">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="card-title">Try Again</div>
+            <div class="card-value" id="s-try">0</div>
+            <div class="card-sub" id="s-try-rate">— rate (cfg: —)</div>
+          </div>
+          <div class="stat-card yellow">
+            <div class="card-title">Limit Blocks</div>
+            <div class="card-value" id="s-limit">0</div>
+            <div class="card-sub" id="s-pool-detail">0 active / 0 cooldown</div>
+          </div>
+          <div class="stat-card" style="--card-color: var(--cyan);">
+            <div class="card-title">Respawns</div>
+            <div class="card-value" id="s-respawns">0</div>
+            <div class="card-sub">fresh IDs replacing blocked</div>
+          </div>
+          <div class="stat-card" style="--card-color: var(--orange);">
+            <div class="card-title">Claim Failures</div>
+            <div class="card-value" id="s-claim-failures">0</div>
+            <div class="card-sub">out of stock / claim errors</div>
+          </div>
+          <div class="stat-card red">
+            <div class="card-title">Errors</div>
+            <div class="card-value" id="s-errors">0</div>
+            <div class="card-sub">5xx / network</div>
+          </div>
+          <div class="stat-card cyan">
+            <div class="card-title">RPS</div>
+            <div class="card-value" id="s-rps">0.0</div>
+            <div class="card-sub">plays/sec (10s window)</div>
+          </div>
+          <div class="stat-card purple">
+            <div class="card-title">Pool Available</div>
+            <div class="card-value" id="s-pool-avail">0</div>
+            <div class="card-sub" id="s-pool-detail">0 active / 0 cooldown</div>
+            <div class="card-sub" id="s-sustainability" style="font-size:10px;margin-top:2px;"></div>
+          </div>
+        </div>
+
+        <div class="charts-row">
+          <div class="chart-box">
+            <div class="chart-header">
+              <div class="chart-title">📈 Throughput (Plays / Sec)</div>
+              <span class="badge cyan" id="live-rps-badge">0.0 RPS</span>
+            </div>
+            <canvas id="chart-rps"></canvas>
+          </div>
+          <div class="chart-box">
+            <div class="chart-header">
+              <div class="chart-title">⏱ Engine Latency (Complete Play, ms)</div>
+              <span class="badge" id="live-lat-badge">P95: —</span>
+            </div>
+            <canvas id="chart-latency"></canvas>
+          </div>
+        </div>
+
+        <div class="latency-grid">
+          <div class="latency-card">
+            <div class="step-title">Step 1 · Campaign Load</div>
+            <div class="latency-metric"><span class="p-label">Calls</span><span class="p-val" id="l-s1-calls" style="color:var(--text-dim);font-size:11px">—</span></div>
+            <div class="latency-metric"><span class="p-label">Call/s</span><span class="p-val" id="l-s1-cps" style="color:var(--cyan);font-size:11px">—</span></div>
+            <div class="latency-metric"><span class="p-label">P50</span><span class="p-val" id="l-s1-p50">—</span></div>
+            <div class="latency-metric"><span class="p-label">P80</span><span class="p-val" id="l-s1-p80">—</span></div>
+            <div class="latency-metric"><span class="p-label">P95</span><span class="p-val" id="l-s1-p95">—</span></div>
+          </div>
+          <div class="latency-card">
+            <div class="step-title">Step 2 · Eligibility</div>
+            <div class="latency-metric"><span class="p-label">Calls</span><span class="p-val" id="l-s2-calls" style="color:var(--text-dim);font-size:11px">—</span></div>
+            <div class="latency-metric"><span class="p-label">Call/s</span><span class="p-val" id="l-s2-cps" style="color:var(--cyan);font-size:11px">—</span></div>
+            <div class="latency-metric"><span class="p-label">P50</span><span class="p-val" id="l-s2-p50">—</span></div>
+            <div class="latency-metric"><span class="p-label">P80</span><span class="p-val" id="l-s2-p80">—</span></div>
+            <div class="latency-metric"><span class="p-label">P95</span><span class="p-val" id="l-s2-p95">—</span></div>
+          </div>
+          <div class="latency-card">
+            <div class="step-title">Step 3 · Session</div>
+            <div class="latency-metric"><span class="p-label">Calls</span><span class="p-val" id="l-s3-calls" style="color:var(--text-dim);font-size:11px">—</span></div>
+            <div class="latency-metric"><span class="p-label">Call/s</span><span class="p-val" id="l-s3-cps" style="color:var(--cyan);font-size:11px">—</span></div>
+            <div class="latency-metric"><span class="p-label">P50</span><span class="p-val" id="l-s3-p50">—</span></div>
+            <div class="latency-metric"><span class="p-label">P80</span><span class="p-val" id="l-s3-p80">—</span></div>
+            <div class="latency-metric"><span class="p-label">P95</span><span class="p-val" id="l-s3-p95">—</span></div>
+          </div>
+          <div class="latency-card">
+            <div class="step-title">Step 4 · Start Play</div>
+            <div class="latency-metric"><span class="p-label">Calls</span><span class="p-val" id="l-s4-calls" style="color:var(--text-dim);font-size:11px">—</span></div>
+            <div class="latency-metric"><span class="p-label">Call/s</span><span class="p-val" id="l-s4-cps" style="color:var(--cyan);font-size:11px">—</span></div>
+            <div class="latency-metric"><span class="p-label">P50</span><span class="p-val" id="l-s4-p50">—</span></div>
+            <div class="latency-metric"><span class="p-label">P80</span><span class="p-val" id="l-s4-p80">—</span></div>
+            <div class="latency-metric"><span class="p-label">P95</span><span class="p-val" id="l-s4-p95">—</span></div>
+          </div>
+          <div class="latency-card">
+            <div class="step-title">Step 5 · Complete Play</div>
+            <div class="latency-metric"><span class="p-label">Calls</span><span class="p-val" id="l-s5-calls" style="color:var(--text-dim);font-size:11px">—</span></div>
+            <div class="latency-metric"><span class="p-label">Call/s</span><span class="p-val" id="l-s5-cps" style="color:var(--cyan);font-size:11px">—</span></div>
+            <div class="latency-metric"><span class="p-label">P50</span><span class="p-val" id="l-s5-p50">—</span></div>
+            <div class="latency-metric"><span class="p-label">P80</span><span class="p-val" id="l-s5-p80">—</span></div>
+            <div class="latency-metric"><span class="p-label">P95</span><span class="p-val" id="l-s5-p95">—</span></div>
+          </div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-header">
+            <div class="section-title">
+              Simulated Player Pool
+              <span class="badge" id="lbl-pool-badge">0</span>
+            </div>
+            <div id="player-legend">
+              <span class="lg-item" data-tip="Player is idle and available for the next burst">Available</span>
+              <span class="lg-item" data-tip="Player has an active flow in progress (API calls being made)">Active</span>
+              <span class="lg-item" data-tip="Player won a reward — locked out for 60s to prevent instant re-win">Won</span>
+              <span class="lg-item" data-tip="No reward this play — returned to pool instantly for next burst">Try Again</span>
+              <span class="lg-item" data-tip="Winner 60s lockout OR hit a daily/weekly limit (cooldown until next allowed time)">Cooldown</span>
+              <span class="lg-item" data-tip="Permanently removed from pool (RETIRE_REPLACE strategy replaces with fresh player)">Retired</span>
+              <span class="lg-item" data-tip="API call failed (network error, server error, bad response)">Error</span>
+            </div>
+          </div>
+          <div id="player-grid"></div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-header">
+            <div class="section-title">
+              Live Event Log
+              <span class="badge" id="lbl-log-badge">0</span>
+            </div>
+            <div class="log-controls">
+              <input type="text" id="log-search" placeholder="Search..." oninput="renderFilteredLog()" style="width:160px;" />
+              <select id="log-filter-select" onchange="renderFilteredLog()">
+                <option value="all">All Events</option>
+                <option value="win">Wins 🎁</option>
+                <option value="limit">Limits</option>
+                <option value="cooldown">Cooldowns</option>
+                <option value="err">Errors</option>
+                <option value="info">System</option>
+              </select>
+              <button class="btn btn-ghost btn-sm" onclick="clearLog()">Clear</button>
+            </div>
+          </div>
+          <div id="log-container"></div>
+        </div>
+      </div>
+
+      <!-- ─── TAB 2: CAMPAIGN INSPECTOR ──────────────────────────────────────── -->
+      <div id="tab-campaign" class="tab-pane">
+        <div id="campaign-inspector-content">
+          <div class="empty-state">
+            <div class="empty-icon">📋</div>
+            Select a campaign and click "Preview" to view its full configuration.
+          </div>
+        </div>
+      </div>
+
+      <!-- ─── TAB 3: DISTRIBUTION DRIFT AUDIT ────────────────────────────────── -->
+      <div id="tab-analytics" class="tab-pane">
+        <div class="drift-banner">
+          <div class="drift-status-box">
+            <div id="drift-status-badge" class="drift-badge warn">AWAITING TEST</div>
+            <div>
+              <div style="font-size:14px; font-weight:700; color:var(--text-primary);" id="drift-title">Database vs Simulator Consistency Audit</div>
+              <div style="font-size:12px; color:var(--text-muted);" id="drift-subtitle">Run a test, then compare simulator telemetry against backend DB analytics counters.</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span id="db-refresh-time" style="font-size:11px;color:var(--text-muted);">DB counters: not refreshed</span>
+            <button class="btn btn-ghost" onclick="fetchLiveAnalyticsAudit()">🔄 Refresh Audit</button>
+          </div>
+        </div>
+
+        <div class="comparison-grid">
+          <div class="comp-card">
+            <div class="comp-title">🎁 Wins (Coupons Issued)</div>
+            <div class="comp-row"><span class="comp-label">Simulator Tracked:</span><span class="comp-val" id="db-sim-wins">0</span></div>
+            <div class="comp-row"><span class="comp-label">DB Delta:</span><span class="comp-val" id="db-actual-wins">0</span></div>
+            <div class="comp-row"><span class="comp-label">Drift:</span><span class="comp-val" id="db-drift-wins" style="color:var(--green)">0</span></div>
+          </div>
+          <div class="comp-card">
+            <div class="comp-title">▶ Plays Started</div>
+            <div class="comp-row"><span class="comp-label">Simulator Tracked:</span><span class="comp-val" id="db-sim-started">0</span></div>
+            <div class="comp-row"><span class="comp-label">DB Delta:</span><span class="comp-val" id="db-delta-started">0</span></div>
+            <div class="comp-row"><span class="comp-label">Drift:</span><span class="comp-val" id="db-drift-started" style="color:var(--green)">0</span></div>
+          </div>
+          <div class="comp-card">
+            <div class="comp-title">🏁 Plays Completed</div>
+            <div class="comp-row"><span class="comp-label">Simulator Tracked:</span><span class="comp-val" id="db-sim-completed">0</span></div>
+            <div class="comp-row"><span class="comp-label">DB Delta:</span><span class="comp-val" id="db-delta-completed">0</span></div>
+            <div class="comp-row"><span class="comp-label">Drift:</span><span class="comp-val" id="db-drift-completed" style="color:var(--green)">0</span></div>
+          </div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-header">
+            <div class="section-title">📦 DB Reward Inventory Utilization</div>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr><th>Reward ID</th><th>Title</th><th>Distributed</th><th>Inventory</th><th>Remaining</th><th>Status</th></tr>
+            </thead>
+            <tbody id="tbl-inventory-body">
+              <tr><td colspan="6" class="empty-state">No data. Run test or click Refresh Audit.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ─── TAB 4: PLAYER DIRECTORY ────────────────────────────────────────── -->
+      <div id="tab-players" class="tab-pane">
+        <div class="section-card">
+          <div class="section-header">
+            <div class="section-title">👥 Player Directory & Outcome Audit</div>
+            <div class="log-controls">
+              <input type="text" id="player-search" placeholder="Search player..." oninput="renderPlayerTable()" style="width:200px;" />
+              <select id="player-filter" onchange="renderPlayerTable()">
+                <option value="all">All States</option>
+                <option value="available">Available</option>
+                <option value="active">Active</option>
+                <option value="cooldown">Cooldown</option>
+                <option value="retired">Retired</option>
+                <option value="win">Winners</option>
+                <option value="error">Errors</option>
+              </select>
+            </div>
+          </div>
+          <div style="max-height:500px; overflow-y:auto;">
+            <table class="data-table">
+              <thead>
+                <tr><th>#</th><th>Player ID</th><th>State</th><th>Plays</th><th>Wins</th><th>Limits</th><th>Session ID</th><th>Last Result</th><th>Cooldown Until</th></tr>
+              </thead>
+              <tbody id="tbl-players-body">
+                <tr><td colspan="9" class="empty-state">Click "Prepare Test" to initialize players.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+</div>
+
+<div id="player-tooltip"></div>
+<div id="toast-container"></div>
+
+  <script src="expected-win.js"></script>
+  <script src="drift-note.js"></script>
+  <script src="app.js"></script>
+<script>
+  // Hot reload: listen for file changes from server
+  (function() {
+    const es = new EventSource('/api/reload');
+    es.onmessage = function() { location.reload(); };
+    es.onerror = function() { setTimeout(function() { es.close(); }, 5000); };
+  })();
+</script>
+</body>
+</html>
